@@ -1,5 +1,11 @@
 # @evandam93/dev-env
 
+## 0.5.0
+
+### Minor Changes
+
+- [#12](https://github.com/eriktisme/dev-env/pull/12) [`754874b`](https://github.com/eriktisme/dev-env/commit/754874b1ca29d36ced799e102ac476ab3b40748b) Thanks [@eriktisme](https://github.com/eriktisme)! - Add `dev-env start <target> --lan`, which puts the target's worker services on every network interface so a phone or tablet on the same network can reach them, and reports each one's `lanUrl` in `dev-env info`. Compose services stay on loopback, and a start without `--lan` puts the Workers back on loopback.
+
 ## 0.4.0
 
 ### Minor Changes
