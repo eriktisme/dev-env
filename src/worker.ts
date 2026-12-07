@@ -129,15 +129,20 @@ export const prepareWorkers = async ({
  * Resolved from the target, so the repository chooses the version. The first
  * config is the primary Worker: it answers on the service's port, and the
  * others are reachable through its service bindings and queues. The inspector
- * port is left to Wrangler to take, as it only serves a debugger.
+ * port is left to Wrangler to take, as it only serves a debugger, and Wrangler
+ * keeps it on loopback whatever `host` is. Miniflare puts its own loopback
+ * server, which workerd calls back into, on `host` too, and it refuses any
+ * request without a secret only this process knows.
  */
 export const workerCommandOf = ({
   directory,
+  host,
   port,
   persistDirectory,
   workers,
 }: {
   readonly directory: string
+  readonly host: string
   readonly port: number
   readonly persistDirectory: string
   readonly workers: readonly PreparedWorker[]
@@ -160,7 +165,7 @@ export const workerCommandOf = ({
     '--local',
     ...workers.flatMap(({ configPath }) => ['--config', configPath]),
     '--ip',
-    '127.0.0.1',
+    host,
     '--port',
     String(port),
     '--inspector-port',

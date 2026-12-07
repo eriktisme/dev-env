@@ -15,7 +15,7 @@ import { DevEnvError } from './errors.ts'
 import { runAffected } from './affected/run.ts'
 
 const USAGE = `Usage:
-  dev-env start <target>... [--test]
+  dev-env start <target>... [--test] [--lan]
   dev-env stop [target]... [--test]
   dev-env info [--json]
   dev-env reset <target>... [--test]
@@ -27,7 +27,10 @@ const printEnvironment = (environment: EnvironmentInfo): void => {
   stdout.write(`${environment.target}${suffix}\n`)
   for (const [name, service] of Object.entries(environment.services)) {
     const status = service.running ? 'running' : 'stopped'
-    stdout.write(`  ${name}: ${service.url ?? service.address} [${status}]\n`)
+    const addresses = [service.url ?? service.address, service.lanUrl]
+      .filter((address) => address !== undefined)
+      .join(', ')
+    stdout.write(`  ${name}: ${addresses} [${status}]\n`)
   }
 }
 
@@ -56,7 +59,9 @@ const main = async (argv: readonly string[]): Promise<void> => {
     case 'start': {
       requireTargets(targets)
       for (const target of targets) {
-        printEnvironment(await startTarget(cwd, target, mode))
+        printEnvironment(
+          await startTarget(cwd, target, mode, { lan: flags.includes('--lan') })
+        )
       }
       return
     }

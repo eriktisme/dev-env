@@ -390,7 +390,14 @@ const info = async (cwd: string) => {
       readonly mode: string
       readonly composeProject?: string
       readonly services: Readonly<
-        Record<string, { readonly port: number; readonly running: boolean }>
+        Record<
+          string,
+          {
+            readonly port: number
+            readonly running: boolean
+            readonly lanUrl?: string
+          }
+        >
       >
     }[]
   }
@@ -1087,6 +1094,32 @@ describe('worker services', () => {
         await get(await portOf(root, 'edge', 'edge'), '/stored?id=2')
       ).text()
     ).toBe('null')
+  })
+
+  it('answers another device on the network only while started with --lan', async () => {
+    const root = await createEdge()
+    expect((await cli(root, 'start', 'store')).code).toBe(0)
+    const servicesOf = async (target: string) =>
+      (await info(root)).environments.find(
+        (environment) => environment.target === target
+      )?.services ?? {}
+
+    const exposed = await cli(root, 'start', 'edge', '--lan')
+    expect(exposed.code, exposed.stderr).toBe(0)
+    const { port, lanUrl = '' } = (await servicesOf('edge')).edge ?? {}
+    expect(lanUrl).toMatch(new RegExp(`^http://[\\d.]+:${port}$`))
+    expect(lanUrl).not.toContain('127.0.0.1')
+    expect(exposed.stdout).toContain(lanUrl)
+    expect(await (await fetch(`${lanUrl}/`)).text()).toBe('producer undefined')
+    // The database stays on loopback: nothing on the network has a reason to reach it.
+    expect((await servicesOf('store')).store?.lanUrl).toBeUndefined()
+
+    expect((await cli(root, 'start', 'edge')).code).toBe(0)
+    const edge = (await servicesOf('edge')).edge
+    expect(edge?.port).toBe(port)
+    expect(edge?.lanUrl).toBeUndefined()
+    expect(await (await get(port ?? 0, '/')).text()).toBe('producer undefined')
+    await expect(fetch(`${lanUrl}/`)).rejects.toThrow()
   })
 
   it('refuses to start while the database it is bound to is not running', async () => {

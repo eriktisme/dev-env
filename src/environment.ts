@@ -52,6 +52,7 @@ import {
   stopProcess,
   tailOf,
 } from './processes.ts'
+import { EVERY_INTERFACE, lanAddressOf } from './lan.ts'
 import { waitUntilAnswering } from './readiness.ts'
 import {
   ensureSharedServices,
@@ -84,6 +85,8 @@ export interface ServiceInfo {
   readonly port: number
   readonly address: string
   readonly url?: string
+  /** Where another device on the network reaches a Worker started with `--lan`. */
+  readonly lanUrl?: string
 }
 
 export interface EnvironmentInfo {
@@ -263,19 +266,27 @@ const waitForProcessReady = async (
  * One at a time, each ready before the next starts: the processes of a target
  * share one local state directory, and Wrangler runtimes that open it at the
  * same moment fail with a locked database.
+ *
+ * `lan` puts Workers on every interface. A process listens where its own
+ * command says, so it is left alone. A Worker that is running on the other
+ * kind of address is restarted, so a start without `--lan` always takes the
+ * Workers back off the network.
  */
 const startProcesses = async (
   checkout: Checkout,
   target: Target,
   initial: EnvironmentState,
-  services = processServicesOf(target)
+  services = processServicesOf(target),
+  lan = false
 ): Promise<EnvironmentState> => {
   let state = initial
 
   for (const [name, service] of services) {
+    const onLan = lan && service.kind === 'worker'
     const recorded = state.processes[name]
     if (recorded !== undefined) {
-      if (await isLeaderLive(recorded)) continue
+      if ((recorded.lan ?? false) === onLan && (await isLeaderLive(recorded)))
+        continue
       // What survived its leader may no longer be serving, so it is replaced.
       await stopProcess(recorded)
     }
@@ -304,7 +315,14 @@ const startProcesses = async (
     const started = await startProcess({
       command:
         service.kind === 'worker'
-          ? await workerCommandFor(checkout, target, service, context, state)
+          ? await workerCommandFor(
+              checkout,
+              target,
+              service,
+              context,
+              state,
+              onLan ? EVERY_INTERFACE : LOOPBACK
+            )
           : service.command(context),
       directory: target.directory,
       environment: {
@@ -316,7 +334,10 @@ const startProcesses = async (
     })
     state = {
       ...state,
-      processes: { ...state.processes, [name]: started },
+      processes: {
+        ...state.processes,
+        [name]: onLan ? { ...started, lan: true } : started,
+      },
     }
     writeState(checkout.root, state)
 
@@ -366,7 +387,8 @@ const workerCommandFor = async (
   target: Target,
   service: WorkerService,
   context: CommandContext,
-  state: EnvironmentState
+  state: EnvironmentState,
+  host: string
 ): Promise<readonly string[]> => {
   const workDirectory = join(context.dataDirectory, 'workers')
   const workers = await prepareWorkers({
@@ -383,6 +405,7 @@ const workerCommandFor = async (
   })
   return workerCommandOf({
     directory: target.directory,
+    host,
     port: context.port,
     persistDirectory: join(context.dataDirectory, 'state'),
     workers,
@@ -400,7 +423,8 @@ const startSharedServices = async (
 export const startTarget = async (
   cwd: string,
   targetName: string,
-  mode: Mode
+  mode: Mode,
+  { lan = false }: { readonly lan?: boolean } = {}
 ): Promise<EnvironmentInfo> => {
   const checkout = await resolveCheckout(cwd)
   const target = await loadTarget(checkout.root, targetName)
@@ -433,7 +457,7 @@ export const startTarget = async (
     }
   }
 
-  await startProcesses(checkout, target, state)
+  await startProcesses(checkout, target, state, processServicesOf(target), lan)
 
   if (afterStart !== undefined && !isTestMode(mode)) {
     try {
@@ -688,6 +712,7 @@ const describe = async (
       : []),
   ])
 
+  const lanAddress = lanAddressOf()
   const services: Record<string, ServiceInfo> = {}
   for (const [name, service] of Object.entries(target.manifest.services)) {
     const port = ports[name]
@@ -705,6 +730,9 @@ const describe = async (
       port,
       address,
       ...(service.kind === 'compose' ? {} : { url: `http://${address}` }),
+      ...(isRunning && recorded?.lan && lanAddress !== undefined
+        ? { lanUrl: `http://${lanAddress}:${port}` }
+        : {}),
     }
   }
 
