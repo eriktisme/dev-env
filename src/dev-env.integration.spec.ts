@@ -28,6 +28,16 @@ const exec = promisify(execFile)
 process.env.DEV_ENV_HOME = mkdtempSync(join(tmpdir(), 'dev-env-home-'))
 
 /*
+ * One Wrangler registry for every Worker these tests start, as the machine's
+ * would be, so a Worker that escapes its environment reaches another test's
+ * rather than a developer's own.
+ */
+process.env.WRANGLER_REGISTRY_PATH = mkdtempSync(
+  join(tmpdir(), 'dev-env-registry-')
+)
+process.env.CLOUDFLARE_DEV_REGISTRY_PATH = process.env.WRANGLER_REGISTRY_PATH
+
+/*
  * The built package, as a user installs it: its command line, and its entry
  * point for a test that holds a lane. `pnpm build` runs first.
  */
@@ -313,6 +323,72 @@ const EDGE = {
     'consumer.json': CONSUMER_CONFIG,
     'producer.mjs': PRODUCER_WORKER,
     'consumer.mjs': CONSUMER_WORKER,
+  },
+}
+
+// Two worker services, each its own process, so the front reaches the back only through the registry.
+const FRONT_WORKER = `export default {
+  async fetch(request, env) {
+    const back = await env.BACK.fetch(new Request('http://back/'))
+    return new Response(env.ENVIRONMENT + ' reached ' + (await back.text()))
+  },
+}
+`
+
+// It answers with its environment, and records the environment whose Cron Trigger ran it.
+const BACK_WORKER = `export default {
+  async fetch(request, env) {
+    if (new URL(request.url).pathname === '/ran') return new Response(String(await env.STORE.get('ran')))
+    return new Response(env.ENVIRONMENT)
+  },
+  async scheduled(controller, env) {
+    await env.STORE.put('ran', env.ENVIRONMENT)
+  },
+}
+`
+
+const FRONT_CONFIG = JSON.stringify({
+  name: 'front',
+  main: './front.mjs',
+  compatibility_date: '2025-01-01',
+  services: [{ binding: 'BACK', service: 'back' }],
+})
+
+const BACK_CONFIG = JSON.stringify({
+  name: 'back',
+  main: './back.mjs',
+  compatibility_date: '2025-01-01',
+  kv_namespaces: [{ binding: 'STORE', id: 'store' }],
+  triggers: { crons: ['0 * * * *'] },
+})
+
+const PAIR_MANIFEST = `export default {
+  services: {
+    back: {
+      kind: 'worker',
+      configs: ['back.json'],
+      readinessPath: '/',
+      sources: ['.'],
+      bindings: async ({ environmentName }) => ({ ENVIRONMENT: environmentName }),
+    },
+    front: {
+      kind: 'worker',
+      configs: ['front.json'],
+      readinessPath: '/',
+      sources: ['.'],
+      bindings: async ({ environmentName }) => ({ ENVIRONMENT: environmentName }),
+    },
+  },
+}
+`
+
+const PAIR = {
+  pair: {
+    'dev-env.ts': PAIR_MANIFEST,
+    'front.json': FRONT_CONFIG,
+    'back.json': BACK_CONFIG,
+    'front.mjs': FRONT_WORKER,
+    'back.mjs': BACK_WORKER,
   },
 }
 
@@ -1180,13 +1256,15 @@ describe('worker services', () => {
     new URL('../node_modules/wrangler', import.meta.url)
   )
 
-  const createEdge = async (): Promise<string> => {
-    const root = await createWorkspace({ ...STORE, ...EDGE })
-    const modules = join(root, 'apps', 'edge', 'node_modules')
+  const withWrangler = (root: string, target: string): string => {
+    const modules = join(root, 'apps', target, 'node_modules')
     mkdirSync(modules)
     symlinkSync(WRANGLER, join(modules, 'wrangler'))
     return root
   }
+
+  const createEdge = async (): Promise<string> =>
+    withWrangler(await createWorkspace({ ...STORE, ...EDGE }), 'edge')
 
   const storedJob = async (port: number, id: string): Promise<string> => {
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -1268,6 +1346,47 @@ describe('worker services', () => {
     expect(edge?.lanUrl).toBeUndefined()
     expect(await (await get(port ?? 0, '/')).text()).toBe('producer undefined')
     await expect(fetch(`${lanUrl}/`)).rejects.toThrow()
+  })
+
+  it("binds each lane's Workers only to that lane's Workers of the same name", async () => {
+    const root = withWrangler(await createWorkspace(PAIR), 'pair')
+
+    const one = await startTestEnvironment('pair', { cwd: root, lane: 1 })
+    const two = await startTestEnvironment('pair', { cwd: root, lane: 2 })
+
+    expect(await (await get(one.services.front?.port ?? 0, '/')).text()).toBe(
+      `${one.name} reached ${one.name}`
+    )
+    expect(await (await get(two.services.front?.port ?? 0, '/')).text()).toBe(
+      `${two.name} reached ${two.name}`
+    )
+  })
+
+  it("runs a Cron Trigger fired in one lane in that lane's Worker", async () => {
+    const root = withWrangler(await createWorkspace(PAIR), 'pair')
+    const one = await startTestEnvironment('pair', { cwd: root, lane: 1 })
+    const two = await startTestEnvironment('pair', { cwd: root, lane: 2 })
+    const backOne = one.services.back?.port ?? 0
+    const backTwo = two.services.back?.port ?? 0
+    // The local explorer finds the Worker it dispatches to by name in the registry.
+    const fire = async (port: number) => {
+      const fired = await fetch(
+        `http://127.0.0.1:${port}/cdn-cgi/local/explorer/api/local/scheduled?worker=back`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cron: '0 * * * *' }),
+        }
+      )
+      expect(fired.status, await fired.clone().text()).toBe(200)
+    }
+
+    // One name in a shared registry belongs to one lane, so one of these would go astray.
+    await fire(backOne)
+    expect(await (await get(backOne, '/ran')).text()).toBe(one.name)
+    expect(await (await get(backTwo, '/ran')).text()).toBe('null')
+    await fire(backTwo)
+    expect(await (await get(backTwo, '/ran')).text()).toBe(two.name)
   })
 
   it('refuses to start while the database it is bound to is not running', async () => {

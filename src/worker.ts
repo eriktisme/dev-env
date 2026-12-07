@@ -175,10 +175,25 @@ export const workerCommandOf = ({
   ]
 }
 
+/*
+ * Wrangler finds a service binding's Worker in another process, and the local
+ * explorer the Worker it dispatches to, by name in a dev registry, which is
+ * one folder for the whole machine unless told otherwise. Each environment
+ * gets its own, so a Worker never reaches one of the same name that another
+ * checkout or test lane runs. Wrangler reads `WRANGLER_REGISTRY_PATH`, and
+ * Miniflare lets `CLOUDFLARE_DEV_REGISTRY_PATH` override it, so both are set.
+ */
+export const registryDirectoryOf = (dataDirectory: string): string =>
+  join(dataDirectory, 'registry')
+
 /** Stops Wrangler asking, reporting or opening anything: nothing here talks to an account. */
-export const WORKER_ENVIRONMENT: Readonly<Record<string, string>> = {
+export const workerEnvironmentOf = (
+  dataDirectory: string
+): Readonly<Record<string, string>> => ({
   WRANGLER_SEND_METRICS: 'false',
   WRANGLER_HIDE_BANNER: 'true',
   CLOUDFLARE_API_TOKEN: '',
   CLOUDFLARE_ACCOUNT_ID: '',
-}
+  WRANGLER_REGISTRY_PATH: registryDirectoryOf(dataDirectory),
+  CLOUDFLARE_DEV_REGISTRY_PATH: registryDirectoryOf(dataDirectory),
+})

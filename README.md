@@ -133,6 +133,8 @@ export default defineManifest({
 ```
 
 - `configs`: Wrangler configs as JSON, relative to the target. The first is the primary Worker and answers on the service's port. Every config is the service's own Worker in the same process, so a Worker reaches the others through its service bindings.
+- Each environment and test lane has its own Wrangler dev registry in its data directory, so its worker services reach each other through service bindings and never a Worker of the same name that another checkout or lane runs.
+  The local explorer, and a Cron Trigger fired through it, find their Worker in that same registry.
 - One process is what makes Queues work. Miniflare's queue broker lives inside the process, so a producer's message reaches a consumer only when both run in the same service. Durable Objects, R2, KV, D1 and Workflows share that process and one persist directory too.
 - State lives in the target's `data/` directory, so it survives `dev-env stop` and goes on `dev-env reset`, and a test environment starts every file on empty state.
 - `bindings`: the variables and secrets of one Worker, called once per Worker on every start. They reach Wrangler as a `.dev.vars` file that dev-env writes under its data directory, readable by its owner only, and nothing is read from the shell's environment. `worker` is the Worker's `name`, and `addressOf(target, service)` is the address of a service another target of this checkout and mode is running, such as its database. It fails the start when that service is not running.
