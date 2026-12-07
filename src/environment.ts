@@ -11,10 +11,11 @@ import {
   isTestMode,
   resolveCheckout,
 } from './checkout.ts'
-import type { ComposeProject } from './compose.ts'
+import type { ComposeConfig, ComposeProject } from './compose.ts'
 import {
   assertDockerAvailable,
   assertServicesAreSafe,
+  composeConfigOf,
   composeDownWithVolumes,
   composeFileOf,
   composeRemoveWithVolumes,
@@ -53,6 +54,7 @@ import {
   tailOf,
 } from './processes.ts'
 import { EVERY_INTERFACE, lanAddressOf } from './lan.ts'
+import { fingerprintOf, restorePostgres, snapshotPostgres } from './postgres.ts'
 import { waitUntilAnswering } from './readiness.ts'
 import {
   ensureSharedServices,
@@ -473,9 +475,10 @@ export const startTarget = async (
 
 /*
  * What a test file finds at its start: the containers its lane already runs,
- * recreated empty, those shared on the machine left running, and every process
- * started again on an empty data directory. A lane that is not fully running
- * is reset and started from nothing.
+ * recreated empty or, for a Postgres, put back to its snapshot, those shared
+ * on the machine left running, and every process started again on an empty
+ * data directory. A lane that is not fully running is reset and started from
+ * nothing.
  */
 export const startTestTarget = async (
   cwd: string,
@@ -522,30 +525,83 @@ export const startTestTarget = async (
       const project = composeProjectFor(checkout, target, mode, state.ports)
       await assertServicesAreSafe(project, services)
       await composeUp(project, services, composeTimeoutOf(target, services))
+      await snapshotEmptied(target, project, services)
     }
     await startProcesses(checkout, target, state, processes)
     return describe(checkout, target, mode)
   }
 
-  await stopProcesses(checkout, previous)
-  rmSync(dataDirectoryOf(checkout.root, targetName, mode), {
-    recursive: true,
-    force: true,
-  })
   const state: EnvironmentState = {
     ...previous,
     ports: { ...previous.ports, ...sharedPorts },
     processes: {},
     settings,
   }
+  const project = composeProjectFor(checkout, target, mode, state.ports)
+  const postgres = services.filter(
+    (service) => engineOf(target, service) === 'postgres'
+  )
+  const [config] = await Promise.all([
+    postgres.length > 0 ? composeConfigOf(project) : undefined,
+    stopProcesses(checkout, previous),
+  ])
+  rmSync(dataDirectoryOf(checkout.root, targetName, mode), {
+    recursive: true,
+    force: true,
+  })
   writeState(checkout.root, state)
-  if (services.length > 0) {
-    const project = composeProjectFor(checkout, target, mode, state.ports)
-    await composeRemoveWithVolumes(project, services)
-    await composeUp(project, services, composeTimeoutOf(target, services))
+  const restored = new Set<string>()
+  if (config !== undefined)
+    await Promise.all(
+      postgres.map(async (service) => {
+        if (
+          await restorePostgres(
+            project,
+            service,
+            fingerprintOf(config, service)
+          )
+        )
+          restored.add(service)
+      })
+    )
+  const recreated = services.filter((service) => !restored.has(service))
+  if (recreated.length > 0) {
+    await composeRemoveWithVolumes(project, recreated)
+    await composeUp(project, recreated, composeTimeoutOf(target, recreated))
+    await snapshotEmptied(target, project, recreated, config)
   }
   await startProcesses(checkout, target, state, processes)
   return describe(checkout, target, mode)
+}
+
+const engineOf = (target: Target, service: string): 'postgres' | undefined => {
+  const definition = target.manifest.services[service]
+  if (definition?.kind !== 'compose' || definition.engine === undefined)
+    return undefined
+  if (definition.engine !== 'postgres')
+    throw new DevEnvError(
+      `Service "${service}" has an unknown engine "${String(definition.engine)}". The one dev-env knows is "postgres".`
+    )
+  return definition.engine
+}
+
+// Before any process starts, so a snapshot holds only what the image and init scripts made.
+const snapshotEmptied = async (
+  target: Target,
+  project: ComposeProject,
+  services: readonly string[],
+  known?: ComposeConfig
+): Promise<void> => {
+  const postgres = services.filter(
+    (service) => engineOf(target, service) === 'postgres'
+  )
+  if (postgres.length === 0) return
+  const config = known ?? (await composeConfigOf(project))
+  await Promise.all(
+    postgres.map((service) =>
+      snapshotPostgres(project, service, fingerprintOf(config, service))
+    )
+  )
 }
 
 const stopProcesses = async (
