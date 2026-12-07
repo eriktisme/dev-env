@@ -16,6 +16,8 @@ export interface RecordedProcess {
   readonly pid: number
   readonly startedAt: string
   readonly logPath: string
+  /** A Worker started with `--lan`, listening on every interface rather than loopback only. */
+  readonly lan?: true
 }
 
 export interface EnvironmentState {

@@ -10,7 +10,7 @@ A second worktree gets its own containers, ports and data, so branches never fig
 Integration tests get the same setup in a test mode, with empty data for every file and lanes so files can run side by side.
 
 ```bash
-dev-env start <target>... [--test]
+dev-env start <target>... [--test] [--lan]
 dev-env stop [target]... [--test]
 dev-env info [--json]
 dev-env reset <target>... [--test]
@@ -135,6 +135,27 @@ export default defineManifest({
 - State lives in the target's `data/` directory, so it survives `dev-env stop` and goes on `dev-env reset`, and a test environment starts every file on empty state.
 - `bindings`: the variables and secrets of one Worker, called once per Worker on every start. They reach Wrangler as a `.dev.vars` file that dev-env writes under its data directory, readable by its owner only, and nothing is read from the shell's environment. `worker` is the Worker's `name`, and `addressOf(target, service)` is the address of a service another target of this checkout and mode is running, such as its database. It fails the start when that service is not running.
 - dev-env copies each config into its data directory to place that file beside it, and makes `main`, `base_dir`, `assets.directory` and `build.cwd` absolute. A config with another relative path needs it absolute.
+
+### Reaching a Worker from another device
+
+Every service listens on loopback, so only your own machine reaches it.
+To try an app on a phone or tablet on the same network, start the target with `--lan`:
+
+```bash
+dev-env start api --lan
+dev-env info --json   # the Worker's lanUrl, such as http://192.168.1.23:21221
+```
+
+`--lan` puts the target's worker services on every network interface, and `dev-env info --json` reports a `lanUrl` beside each one's `url`.
+That is your machine's address on the network: the first IPv4 address that is not loopback or link-local.
+Point the device at the `lanUrl`, never at a port you remember.
+
+Only Workers move.
+Compose services must publish on loopback, so a database stays out of reach, and a device has no reason to talk to it.
+A process service listens wherever its own command says, so dev-env leaves it alone and reports no `lanUrl` for it.
+
+While it's on, anyone on the same network can reach the Worker, with whatever its local bindings let it do, so use it on a network you trust.
+The next `dev-env start` without `--lan` restarts the Workers on loopback, on the same port and with their data.
 
 ### Start order and hooks
 
