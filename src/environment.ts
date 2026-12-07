@@ -73,8 +73,9 @@ import {
 } from './state.ts'
 import {
   prepareWorkers,
-  WORKER_ENVIRONMENT,
+  registryDirectoryOf,
   workerCommandOf,
+  workerEnvironmentOf,
 } from './worker.ts'
 
 const DEFAULT_TIMEOUT_MS = 120_000
@@ -330,7 +331,9 @@ const startProcesses = async (
       environment: {
         ...portVariablesOf(state.ports),
         PORT: String(port),
-        ...(service.kind === 'worker' ? WORKER_ENVIRONMENT : {}),
+        ...(service.kind === 'worker'
+          ? workerEnvironmentOf(dataDirectory)
+          : {}),
       },
       logPath,
     })
@@ -624,6 +627,14 @@ export const stopTarget = async (
 
   const target = await loadTarget(checkout.root, targetName)
   await stopProcesses(checkout, state)
+  // Only a running Worker belongs in the registry, and none of this environment's is.
+  rmSync(
+    registryDirectoryOf(dataDirectoryOf(checkout.root, targetName, mode)),
+    {
+      recursive: true,
+      force: true,
+    }
+  )
   if (usesCompose(target)) {
     await assertDockerAvailable()
     await composeStop(composeProjectFor(checkout, target, mode, state.ports))
