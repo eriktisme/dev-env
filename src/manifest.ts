@@ -94,6 +94,8 @@ export interface ComposeService {
    * as telemetry.
    */
   readonly shared?: boolean
+  /** Lets a test lane empty the service in place for each file; `postgres` needs PostgreSQL 13+ with `psql` in the image. */
+  readonly engine?: 'postgres'
 }
 
 export type Service = ProcessService | WorkerService | ComposeService

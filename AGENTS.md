@@ -9,6 +9,7 @@ These are the rules that hurt most when missed.
 - Run `npm run tests:integration` after any change. It builds first and drives the built command line. Unit tests cover port selection, lane slots, workspace discovery and the affected selection; everything else is proven against real Docker.
 - Tests that use the package call `startTestEnvironment`, never the dev environment, so they can stop services and wipe data freely.
 - A test file must not assume what ran before it in its lane. Its data is empty, but a `shared` service holds every environment's data on the machine, so read it by your environment's `name`, your own IDs and from your own start.
+- A Postgres with `engine: 'postgres'` is snapshotted when its container is new. Take the snapshot before any process starts, or every later file inherits that process's data.
 - `src/dev-env.integration.spec.ts` drives the real command line. Add behavior to it through the commands, not by importing internals.
 - Nothing here may name a repository it runs in. Targets, workspace packages, the package manager and the default branch are read from the repository, so a hard-coded directory, scope or tool is a bug.
 - A process service's `sources` decide which integration specs a change reaches. Name every directory of code the process runs, including one it loads from beside its own, or a change there runs no spec.

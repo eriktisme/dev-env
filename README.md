@@ -46,7 +46,7 @@ import { defineManifest } from '@evandam93/dev-env'
 
 export default defineManifest({
   services: {
-    postgres: { kind: 'compose' },
+    postgres: { kind: 'compose', engine: 'postgres' },
     api: {
       kind: 'process',
       command: ({ port, ports }) => [
@@ -93,6 +93,8 @@ The manifest is loaded with tsx, so it can import more of your code, without ext
 A `compose` service is the service with the same name in the `compose.yaml` next to the manifest.
 It must have a healthcheck and publish on loopback, or `dev-env start` refuses it.
 Its port reaches Compose as `<NAME>_PORT`, upper-cased with every other character turned into `_`.
+
+- `engine: 'postgres'`: the service is PostgreSQL, so a test lane empties it in place for each file instead of making the container again. See [Fresh data for every file](#fresh-data-for-every-file).
 
 ### Process services
 
@@ -259,6 +261,14 @@ Every file starts with empty data, but a lane that is fully running keeps its co
 Each compose service is removed with its volumes and started again, and each process restarts on an empty data directory.
 Starting containers is most of what a fresh environment costs, which is why the lane stays up.
 A lane that isn't fully running is reset and started from nothing, so a run that died leaves nothing behind for the next one.
+
+A compose service with `engine: 'postgres'` keeps its container too, which takes a Postgres lane from seconds to a fraction of one.
+When its container is new and healthy, before any process starts, dev-env copies each of its databases to a snapshot nobody can connect to, named `dev_env_empty_<oid>`.
+Each later file gets every database back from those copies, and any database or role made since is dropped.
+So a file finds what the image and its init scripts made, such as a login, and nothing a migration or an earlier file made: it runs its migrations on a database as empty as a new container's.
+Changes an earlier file made to a role the init scripts created, such as a new password, stay.
+If the service's definition in Compose, or a file it mounts, changes, the container is made again and a new snapshot taken.
+It needs PostgreSQL 13 or later, with `psql` in the image, and runs `psql` inside the container as `POSTGRES_USER`, as the official image has them.
 
 A test file must not assume what ran before it in its lane.
 Its data is empty, but a `shared` service holds every environment's data on the machine.

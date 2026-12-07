@@ -908,6 +908,154 @@ describe('compose services', () => {
   })
 })
 
+describe('a Postgres lane', () => {
+  const COMPOSE = `services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: local-only
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - '127.0.0.1:\${POSTGRES_PORT:?allocated by dev-env}:5432'
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'postgres', '-h', 'localhost']
+      interval: 1s
+      timeout: 2s
+      retries: 30
+`
+
+  // A login, a database setting and an access rule, made once, before any migration.
+  const INIT = `CREATE ROLE app_login LOGIN PASSWORD 'local-only';
+ALTER DATABASE postgres SET statement_timeout = '7s';
+REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC;
+`
+
+  const DATABASE = {
+    database: {
+      'compose.yaml': COMPOSE,
+      'init.sql': INIT,
+      'dev-env.ts': `export default { services: { postgres: { kind: 'compose', engine: 'postgres' } } }\n`,
+    },
+  }
+
+  const compose = (root: string, project: string, ...args: string[]) =>
+    exec(
+      'docker',
+      [
+        'compose',
+        '--project-name',
+        project,
+        '--file',
+        join(root, 'apps/database/compose.yaml'),
+        ...args,
+      ],
+      { env: { ...process.env, POSTGRES_PORT: '1' } }
+    )
+
+  const sql = async (
+    root: string,
+    project: string,
+    statement: string
+  ): Promise<string> =>
+    (
+      await compose(
+        root,
+        project,
+        'exec',
+        '--no-TTY',
+        'postgres',
+        'psql',
+        '--username',
+        'postgres',
+        '--dbname',
+        'postgres',
+        '--set',
+        'ON_ERROR_STOP=1',
+        '--tuples-only',
+        '--no-align',
+        '--command',
+        statement
+      )
+    ).stdout.trim()
+
+  const containerOf = async (root: string, project: string) =>
+    (await compose(root, project, 'ps', '--quiet', 'postgres')).stdout.trim()
+
+  it('starts every file on empty, freshly made databases, keeping the container and what its init script made', async () => {
+    const root = await createWorkspace(DATABASE)
+    const first = await startTestEnvironment('database', { cwd: root, lane: 1 })
+    const container = await containerOf(root, first.name)
+    // What one file's migrations and tests leave behind.
+    await sql(
+      root,
+      first.name,
+      `CREATE ROLE app_api NOLOGIN;
+       CREATE TABLE notes (id serial PRIMARY KEY, body text);
+       INSERT INTO notes (body) VALUES ('from the last file');
+       GRANT SELECT ON notes TO app_api;
+       ALTER DATABASE postgres SET work_mem = '9MB';`
+    )
+    await sql(root, first.name, 'CREATE DATABASE scratch')
+
+    const next = await startTestEnvironment('database', { cwd: root, lane: 1 })
+
+    expect(next.name).toBe(first.name)
+    expect(next.services.postgres?.port).toBe(first.services.postgres?.port)
+    expect(await containerOf(root, next.name)).toBe(container)
+    expect(await sql(root, next.name, `SELECT to_regclass('notes')`)).toBe('')
+    expect(
+      await sql(
+        root,
+        next.name,
+        `SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles WHERE rolname LIKE 'app\\_%'`
+      )
+    ).toBe('app_login')
+    expect(
+      await sql(
+        root,
+        next.name,
+        `SELECT string_agg(datname, ',' ORDER BY datname) FROM pg_database WHERE datallowconn`
+      )
+    ).toBe('postgres,template1')
+    expect(
+      await sql(
+        root,
+        next.name,
+        `SELECT current_setting('statement_timeout') || ' ' || current_setting('work_mem') || ' ' || has_database_privilege('app_login', 'postgres', 'TEMPORARY')`
+      )
+    ).toBe('7s 4MB false')
+    // A migration that runs again on the emptied database makes what it made the first time.
+    await sql(
+      root,
+      next.name,
+      `CREATE ROLE app_api NOLOGIN; CREATE TABLE notes (id serial PRIMARY KEY, body text); INSERT INTO notes (body) VALUES ('again')`
+    )
+    expect(await sql(root, next.name, `SELECT id FROM notes`)).toBe('1')
+  })
+
+  it('makes the container again once what it was made from changes', async () => {
+    const root = await createWorkspace(DATABASE)
+    const first = await startTestEnvironment('database', { cwd: root, lane: 1 })
+    const container = await containerOf(root, first.name)
+
+    writeFileSync(
+      join(root, 'apps/database/init.sql'),
+      `${INIT}CREATE ROLE app_reader NOLOGIN;\n`
+    )
+    const next = await startTestEnvironment('database', { cwd: root, lane: 1 })
+
+    expect(await containerOf(root, next.name)).not.toBe(container)
+    expect(
+      await sql(
+        root,
+        next.name,
+        `SELECT count(*) FROM pg_roles WHERE rolname = 'app_reader'`
+      )
+    ).toBe('1')
+  })
+})
+
 describe('process services', () => {
   it('starts on its allocated port, reuses a live process, and stops it', async () => {
     const root = await createWorkspace(WEB)

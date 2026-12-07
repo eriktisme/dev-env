@@ -17,7 +17,7 @@ export interface ComposeProject {
   readonly variables: Readonly<Record<string, string>>
 }
 
-interface ComposeConfig {
+export interface ComposeConfig {
   readonly volumes?: Readonly<Record<string, { readonly name?: string }>>
   readonly services?: Readonly<
     Record<
@@ -73,25 +73,23 @@ export const assertDockerAvailable = async (): Promise<void> => {
   }
 }
 
+const composeArgsOf = (project: ComposeProject, args: readonly string[]) => [
+  'compose',
+  '--project-name',
+  project.name,
+  ...project.files.flatMap((file) => ['--file', file]),
+  ...args,
+]
+
 const compose = async (
   project: ComposeProject,
   ...args: string[]
 ): Promise<string> => {
   try {
-    const { stdout } = await run(
-      'docker',
-      [
-        'compose',
-        '--project-name',
-        project.name,
-        ...project.files.flatMap((file) => ['--file', file]),
-        ...args,
-      ],
-      {
-        env: { ...process.env, ...project.variables },
-        maxBuffer: MAX_OUTPUT_BYTES,
-      }
-    )
+    const { stdout } = await run('docker', composeArgsOf(project, args), {
+      env: { ...process.env, ...project.variables },
+      maxBuffer: MAX_OUTPUT_BYTES,
+    })
     return stdout
   } catch (error) {
     const { stderr } = error as { readonly stderr?: string }
@@ -101,6 +99,40 @@ const compose = async (
   }
 }
 
+export const composeConfigOf = async (
+  project: ComposeProject
+): Promise<ComposeConfig> =>
+  JSON.parse(
+    await compose(project, 'config', '--format', 'json')
+  ) as ComposeConfig
+
+export const composeExec = (
+  project: ComposeProject,
+  service: string,
+  command: readonly string[],
+  input: string
+): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const child = execFile(
+      'docker',
+      composeArgsOf(project, ['exec', '--no-TTY', service, ...command]),
+      {
+        env: { ...process.env, ...project.variables },
+        maxBuffer: MAX_OUTPUT_BYTES,
+      },
+      (error, stdout, stderr) => {
+        if (error === null) resolve(stdout)
+        else
+          reject(
+            new DevEnvError(
+              `docker compose exec failed for ${service} in ${project.name}.\n${stderr.trim()}`
+            )
+          )
+      }
+    )
+    child.stdin?.end(input)
+  })
+
 /*
  * Compose reports a service with no healthcheck as ready once it has started,
  * and a port with no host address is reachable from the whole network.
@@ -109,9 +141,7 @@ export const assertServicesAreSafe = async (
   project: ComposeProject,
   services: readonly string[]
 ): Promise<void> => {
-  const config = JSON.parse(
-    await compose(project, 'config', '--format', 'json')
-  ) as ComposeConfig
+  const config = await composeConfigOf(project)
 
   for (const service of services) {
     const definition = config.services?.[service]
@@ -190,9 +220,7 @@ export const composeRemoveWithVolumes = async (
   project: ComposeProject,
   services: readonly string[]
 ): Promise<void> => {
-  const config = JSON.parse(
-    await compose(project, 'config', '--format', 'json')
-  ) as ComposeConfig
+  const config = await composeConfigOf(project)
   const volumes = services.flatMap((service) =>
     (config.services?.[service]?.volumes ?? []).flatMap((mount) =>
       mount.type === 'volume' && mount.source !== undefined
