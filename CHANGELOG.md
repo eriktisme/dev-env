@@ -1,5 +1,11 @@
 # @evandam93/dev-env
 
+## 0.7.0
+
+### Minor Changes
+
+- [#17](https://github.com/eriktisme/dev-env/pull/17) [`8e857e4`](https://github.com/eriktisme/dev-env/commit/8e857e41e7d638c0341574956f378c732805e8d7) Thanks [@eriktisme](https://github.com/eriktisme)! - Give each environment and test lane its own Wrangler dev registry, so a service binding or a Cron Trigger fired through the local explorer reaches only a Worker of the same environment, never one of the same name that another checkout or lane runs.
+
 ## 0.6.0
 
 ### Minor Changes
