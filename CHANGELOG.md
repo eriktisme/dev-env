@@ -1,5 +1,11 @@
 # @evandam93/dev-env
 
+## 0.6.0
+
+### Minor Changes
+
+- [#14](https://github.com/eriktisme/dev-env/pull/14) [`e9c3151`](https://github.com/eriktisme/dev-env/commit/e9c315162ff011f3efd704e12e40c1c94030add9) Thanks [@eriktisme](https://github.com/eriktisme)! - Add `engine: 'postgres'` for a compose service, which lets a test lane empty its Postgres in place for each file instead of making the container again. The lane snapshots each database once its container is new, and gives every later file its databases back from those copies, dropping any database or role made since, so a file still starts empty and runs its migrations afresh. On the machine it was measured on, a warm lane with Postgres and a Worker now starts a file in about 1.3 seconds rather than 3.2. Without the option, nothing changes.
+
 ## 0.5.0
 
 ### Minor Changes
