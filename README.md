@@ -278,7 +278,8 @@ Read from it by your environment's `name`, your own IDs, and from your own start
 
 ### Options
 
-- `without`: processes the test doesn't need, which stay stopped.
+- `with`: the only processes the test needs. Every other one stays stopped, including one you add to the target later, so adding it means no edit here.
+- `without`: processes the test doesn't need, which stay stopped. Use one of the two, not both.
 - `settings`: test-only values for the manifest's commands, such as raised limits. They win over the manifest's `testSettings`, and a dev environment gets neither.
 - `exclusive`: hold every lane slot, for timing-sensitive files. See [Lane slots](#lane-slots).
 
@@ -377,7 +378,7 @@ The package manager is the one named in the root `package.json`'s `packageManage
 Nothing here is kept by hand.
 It reads each fact where it already lives:
 
-- The processes a spec starts are the ones its single `startTestEnvironment` call doesn't leave out, so write `without` as a literal list of names.
+- The processes a spec starts are the ones its single `startTestEnvironment` call names in `with`, or doesn't leave out in `without`, so write either as a literal list of names.
 - A process reaches the directories in its `sources`, plus every file their code imports, through relative imports and the nearest `tsconfig.json`'s `paths`.
   Only what git sees counts, tracked or new, so ignored files like `node_modules` or build output are never read.
 - A spec reaches every file it imports, including ones with a query such as Vite's `?raw`, and any workspace package it imports by name, as a whole.

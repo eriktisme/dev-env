@@ -36,6 +36,11 @@ export interface TestEnvironmentOptions {
    * worker runs, so each worker reuses its own lane.
    */
   readonly lane?: number
+  /**
+   * The only process services this test needs, so one added to the target
+   * later stays stopped with no edit here. Not together with `without`.
+   */
+  readonly with?: readonly string[]
   /** Process services this test does not need, left stopped. */
   readonly without?: readonly string[]
   /** Settings the target's manifest reads when it starts each process, such as raised limits. */
@@ -114,7 +119,8 @@ export const startTestEnvironment = async (
     options.exclusive ?? isExclusiveByEnvironment()
   )
   const { name, services } = await startTestTarget(cwd, target, mode, {
-    without: options.without ?? [],
+    with: options.with,
+    without: options.without,
     settings: options.settings ?? {},
   })
 

@@ -17,7 +17,10 @@ import { promisify } from 'node:util'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { startTestEnvironment } from './test-environment.ts'
+import {
+  startTestEnvironment,
+  type TestEnvironmentOptions,
+} from './test-environment.ts'
 
 const exec = promisify(execFile)
 
@@ -176,6 +179,14 @@ const WEB_MANIFEST = `export default {
     },
   },
 }
+`
+
+const TWO_WEBS_MANIFEST = `const web = {
+  kind: 'process',
+  command: () => [process.execPath, 'server.mjs'],
+  readinessPath: '/',
+}
+export default { services: { web, extra: web } }
 `
 
 // A manifest written as TypeScript, importing its command through a tsconfig path and without an extension.
@@ -691,6 +702,28 @@ describe('compose services', () => {
       'has no service "missing"'
     )
     await environment.stop()
+  })
+
+  it('starts only the processes a test asks for, or all but the ones it leaves out', async () => {
+    const root = await createWorkspace({
+      web: { 'server.mjs': WEB_SERVER, 'dev-env.ts': TWO_WEBS_MANIFEST },
+    })
+    const runningOf = async (options: TestEnvironmentOptions) => {
+      const { services } = await startTestEnvironment('web', {
+        cwd: root,
+        ...options,
+      })
+      return Object.keys(services).filter((name) => services[name]?.running)
+    }
+
+    expect(await runningOf({ with: ['web'] })).toEqual(['web'])
+    expect(await runningOf({ without: ['web'] })).toEqual(['extra'])
+    await expect(runningOf({ with: ['wbe'] })).rejects.toThrow(
+      'no process service "wbe"'
+    )
+    await expect(
+      runningOf({ with: ['web'], without: ['extra'] })
+    ).rejects.toThrow('`with` or `without`, not both')
   })
 
   it('gives the next test file a warm lane on the same ports, emptied', async () => {

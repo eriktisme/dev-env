@@ -24,7 +24,7 @@ export interface Layout {
   readonly name?: string
   /** The repository's directory. */
   readonly repository: string
-  /** Each process the target can start, by the name a spec's `without` uses, with its `sources`, which start with `/` when they are from the repository. */
+  /** Each process the target can start, by the name a spec's `with` or `without` uses, with its `sources`, which start with `/` when they are from the repository. */
   readonly processes: ReadonlyMap<string, readonly string[]>
   /** Each workspace package of the repository by its name, with its directory, as `/libs/ui/`. */
   readonly packages: ReadonlyMap<string, string>
@@ -210,10 +210,10 @@ const importedFrom = (layout: Layout, starts: readonly string[]): Imports => {
 }
 
 /**
- * The processes a spec starts: every process of the target, less the ones its
- * one `startTestEnvironment` call leaves out. A spec that does not call it
- * starts none. The list must be written out, so it can be read without
- * running the spec.
+ * The processes a spec starts: the ones its one `startTestEnvironment` call
+ * asks for `with`, or else every process of the target less the ones it is
+ * `without`. A spec that does not call it starts none. The list must be
+ * written out, so it can be read without running the spec.
  */
 export const startedBy = (layout: Layout, spec: string): string[] => {
   const file = absoluteOf(layout, spec)
@@ -238,32 +238,34 @@ export const startedBy = (layout: Layout, spec: string): string[] => {
     )
   const all = [...layout.processes.keys()]
   if (options === undefined) return all
-  const without = isNode(options)
-    ? (options.properties as Node[] | undefined)?.find(
-        (property) => keyOf(property) === 'without'
+  const written = isNode(options) && options.type === 'ObjectExpression'
+  const lists = written
+    ? ((options.properties as Node[] | undefined) ?? []).filter((property) =>
+        ['with', 'without'].includes(keyOf(property) ?? '')
       )
-    : undefined
-  if (
-    isNode(options) &&
-    options.type === 'ObjectExpression' &&
-    without === undefined
-  )
-    return all
-  const list = without?.value
+    : []
+  if (lists.length > 1)
+    throw new Error(
+      `${spec} passes startTestEnvironment both \`with\` and \`without\`; it takes one.`
+    )
+  const [chosen] = lists
+  if (written && chosen === undefined) return all
+  const option = chosen === undefined ? 'without' : keyOf(chosen)
+  const list = chosen?.value
   const names =
     isNode(list) && list.type === 'ArrayExpression'
       ? (list.elements as unknown[]).map(stringOf)
       : undefined
   if (names === undefined || names.some((name) => name === undefined))
     throw new Error(
-      `${spec} passes startTestEnvironment a \`without\` that is not a written-out list of names, so the selection cannot read which processes it starts.`
+      `${spec} passes startTestEnvironment a \`${option}\` that is not a written-out list of names, so the selection cannot read which processes it starts.`
     )
   const unknown = names.filter((name) => !all.includes(name ?? ''))
   if (unknown.length > 0)
     throw new Error(
-      `${spec} leaves out ${unknown.join(', ')}, which its target's manifest does not start.`
+      `${spec} ${option === 'with' ? 'asks for' : 'leaves out'} ${unknown.join(', ')}, which its target's manifest does not start.`
     )
-  return all.filter((name) => !names.includes(name))
+  return all.filter((name) => names.includes(name) === (option === 'with'))
 }
 
 export interface Graph {
