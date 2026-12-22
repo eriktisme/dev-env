@@ -1,5 +1,11 @@
 # @evandam93/dev-env
 
+## 0.8.0
+
+### Minor Changes
+
+- [#20](https://github.com/eriktisme/dev-env/pull/20) [`3cf2638`](https://github.com/eriktisme/dev-env/commit/3cf26381fc329a7db47973a45cf6d74a584d5a2f) Thanks [@eriktisme](https://github.com/eriktisme)! - Let a test name the processes it needs, with `startTestEnvironment('api', { with: ['web'] })`, so a process added to the target later stays stopped with no edit to the test. `without` works as before, and `dev-env affected` reads either list.
+
 ## 0.7.0
 
 ### Minor Changes
