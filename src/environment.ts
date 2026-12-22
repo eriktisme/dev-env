@@ -476,6 +476,27 @@ export const startTarget = async (
   return describe(checkout, target, mode)
 }
 
+const chosenProcessesOf = (
+  target: Target,
+  needed: readonly string[] | undefined,
+  unneeded: readonly string[] | undefined
+) => {
+  const processes = processServicesOf(target)
+  if (needed === undefined)
+    return processes.filter(([name]) => !unneeded?.includes(name))
+  if (unneeded !== undefined)
+    throw new DevEnvError(
+      'startTestEnvironment takes `with` or `without`, not both.'
+    )
+  const names = processes.map(([name]) => name)
+  const unknown = needed.filter((name) => !names.includes(name))
+  if (unknown.length > 0)
+    throw new DevEnvError(
+      `Target "${target.name}" has no process service ${unknown.map((name) => `"${name}"`).join(', ')} to start \`with\`. It has: ${names.join(', ')}.`
+    )
+  return processes.filter(([name]) => needed.includes(name))
+}
+
 /*
  * What a test file finds at its start: the containers its lane already runs,
  * recreated empty or, for a Postgres, put back to its snapshot, those shared
@@ -488,9 +509,11 @@ export const startTestTarget = async (
   targetName: string,
   mode: Mode,
   {
-    without = [],
+    with: needed,
+    without: unneeded,
     settings: asked = {},
   }: {
+    readonly with?: readonly string[]
     readonly without?: readonly string[]
     readonly settings?: Readonly<Record<string, string>>
   } = {}
@@ -499,9 +522,7 @@ export const startTestTarget = async (
   const target = await loadTarget(checkout.root, targetName)
   const settings = testSettingsOf(target.manifest, asked)
   const services = composeServicesOf(target)
-  const processes = processServicesOf(target).filter(
-    ([name]) => !without.includes(name)
-  )
+  const processes = chosenProcessesOf(target, needed, unneeded)
   if (needsDocker(target)) await removeAbandonedProjects()
   const sharedPorts = await startSharedServices(checkout, target)
   const previous = readState(checkout.root, targetName, mode)

@@ -300,6 +300,41 @@ describe('reading the Workers a spec starts', () => {
     ])
   })
 
+  it('starts only the Workers asked for, so one added to the target later reaches no such spec', () => {
+    write(
+      'src/scenarios/door.integration.spec.ts',
+      "startTestEnvironment('x', { with: ['door'] })\n"
+    )
+    write(
+      'src/scenarios/none.integration.spec.ts',
+      "startTestEnvironment('x', { with: [] })\n"
+    )
+    layout = {
+      ...layout,
+      processes: new Map([...layout.processes, ['new', ['workers/new']]]),
+    }
+    expect(startedBy(layout, 'src/scenarios/door.integration.spec.ts')).toEqual(
+      ['door']
+    )
+    expect(startedBy(layout, 'src/scenarios/none.integration.spec.ts')).toEqual(
+      []
+    )
+  })
+
+  it.each([
+    ["{ with: ['wbe'] }", /asks for wbe, which its target's manifest/],
+    ['{ with: names }', /a `with` that is not a written-out list/],
+    ["{ with: ['web'], without: ['door'] }", /both `with` and `without`/],
+  ])('refuses %s', (options, reason) => {
+    write(
+      'src/scenarios/odd.integration.spec.ts',
+      `startTestEnvironment('x', ${options})\n`
+    )
+    expect(() =>
+      startedBy(layout, 'src/scenarios/odd.integration.spec.ts')
+    ).toThrow(reason)
+  })
+
   it('refuses a list it cannot read without running the spec', () => {
     write(
       'src/scenarios/odd.integration.spec.ts',
